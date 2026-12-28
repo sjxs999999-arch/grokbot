@@ -2,6 +2,7 @@
 
 ## 可复用技能
 
+- [using-local-models](.agents/skills/using-local-models/SKILL.md)：检查、安装并使用本地 Ollama 模型的技能包，支持代码、截图、文档和本地检索。
 - [building-apps-from-references](.agents/skills/building-apps-from-references/SKILL.md)：根据截图、公开页面、设计稿或有授权的开源项目，开发并验证自己的 App。
 - [工具与技能包清单](.agents/skills/building-apps-from-references/references/tools.md)：GitHub 上相关工具的对比和安装方式。
 
