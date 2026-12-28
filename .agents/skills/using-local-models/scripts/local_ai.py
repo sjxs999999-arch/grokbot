@@ -63,7 +63,7 @@ def api(path, data=None, timeout=180):
         raise LocalError(f"无法连接或读取本地 Ollama ({BASE}): {e}") from e
 
 
-def local_models():
+def local_models(warnings=None):
     result = []
     for m in api("/api/tags", timeout=5).get("models", []):
         name = m.get("name") or m.get("model")
@@ -71,7 +71,15 @@ def local_models():
             continue
         if m.get("remote_host") or m.get("remote_model") or name.endswith("-cloud") or ":cloud" in name:
             continue
-        info = api("/api/show", {"model": name}, timeout=10)
+        try:
+            info = api("/api/show", {"model": name}, timeout=10)
+        except LocalError as e:
+            warning = f"跳过无法检查的模型 {name}: {e}"
+            if warnings is not None:
+                warnings.append(warning)
+            else:
+                print(warning, file=sys.stderr)
+            continue
         if info.get("remote_host") or info.get("remote_model"):
             continue
         result.append({
@@ -321,7 +329,7 @@ def search(args, models):
     for p in files:
         try:
             text = extract(p)
-        except LocalError as e:
+        except (LocalError, OSError) as e:
             if root.is_file():
                 raise
             print(f"跳过 {p}: {e}", file=sys.stderr)
@@ -377,16 +385,24 @@ def doctor():
     for name in ("ollama", "pdftotext", "tesseract", "swift", "osascript", "ffmpeg",
                  "whisper", "whisper-cli", "opencode", "rust-anything", "rea", "rea-agents"):
         report["tools"][name] = shutil.which(name)
+    warnings = []
+    discovered = False
     try:
         report["ollama"] = api("/api/version", timeout=5).get("version")
-        report["models"] = local_models()
+        report["models"] = local_models(warnings)
+        discovered = True
     except LocalError as e:
         report["gaps"].append(str(e))
+    report["gaps"].extend(warnings)
     caps = {c for m in report["models"] for c in m["capabilities"]}
-    for cap, label in (("completion", "文本生成"), ("vision", "图像理解"),
-                       ("embedding", "文档向量检索"), ("tools", "工具调用")):
-        if cap not in caps:
-            report["gaps"].append(f"未检测到支持{label}的本地模型。")
+    if discovered:
+        for cap, label in (("completion", "文本生成"), ("vision", "图像理解"),
+                           ("embedding", "文档向量检索"), ("tools", "工具调用")):
+            if cap not in caps:
+                if warnings:
+                    report["gaps"].append(f"无法确认是否支持{label}：部分模型检查失败。")
+                else:
+                    report["gaps"].append(f"未检测到支持{label}的本地模型。")
     mac = report["system"] == "Darwin"
     if not report["tools"]["pdftotext"] and not (mac and report["tools"]["osascript"]):
         report["gaps"].append("缺少 PDF 文本提取工具。")

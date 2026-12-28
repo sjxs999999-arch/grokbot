@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -140,6 +141,49 @@ class LocalAITest(unittest.TestCase):
         report = json.loads(out)
         self.assertEqual(report["ollama"], "test")
         self.assertEqual(len(report["models"]), 3)
+
+    def test_skips_unreadable_model(self):
+        original = ai.api
+
+        def failing(path, data=None, timeout=180):
+            if path == "/api/show" and data["model"] == "deepseek-coder-v2:16b":
+                raise ai.LocalError("broken model")
+            return original(path, data, timeout)
+
+        with mock.patch.object(ai, "api", side_effect=failing):
+            code, _, err = self.call("run", "code", "写一个函数")
+            self.assertEqual(code, 0)
+            self.assertIn("broken model", err)
+            self.assertEqual(self.chats()[-1]["model"], "gemma4:12b-mlx")
+            report = ai.doctor()
+            self.assertTrue(any("broken model" in g for g in report["gaps"]))
+
+    def test_doctor_connection_failure(self):
+        with mock.patch.object(ai, "api", side_effect=ai.LocalError("offline")):
+            report = ai.doctor()
+        self.assertIn("offline", report["gaps"])
+        self.assertFalse(any("本地模型。" in g for g in report["gaps"]))
+
+    def test_search_skips_unreadable_file(self):
+        good = self.dir / "good.md"
+        bad = self.dir / "bad.md"
+        good.write_text("退款期限为七天", encoding="utf-8")
+        bad.write_text("unreadable", encoding="utf-8")
+        original = ai.extract
+
+        def failing(path):
+            if Path(path) == bad:
+                raise PermissionError("permission denied")
+            return original(path)
+
+        with mock.patch.object(ai, "extract", side_effect=failing):
+            code, out, err = self.call("search", str(self.dir), "退款")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)[0]["file"], "good.md")
+            self.assertIn("permission denied", err)
+            code, _, err = self.call("search", str(bad), "退款")
+            self.assertEqual(code, 1)
+            self.assertIn("permission denied", err)
 
     def test_installer(self):
         dest = self.dir / "skills"
